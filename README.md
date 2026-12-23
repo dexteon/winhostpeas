@@ -169,7 +169,7 @@ The tool offers no encryption of its own, on purpose. Protect reports at the sto
 
 ### Secret detection without secret exposure
 
-The winPEAS regex corpus (cloud keys, GitHub/GitLab tokens, JWTs, private-key blocks, connection strings, and more) is kept for detection only. Matches are recorded with the value replaced by a fingerprint such as `<redacted:52ch, ends ...Xy9a>`. Removed outright: WiFi password dumps, clipboard printing, PasswordVault dumping, DPAPI decryption, history echoing. You learn that a secret exists and where it lives. That is enough to rotate it, and too little to leak it from a report left on a share.
+The winPEAS regex corpus (cloud keys, GitHub/GitLab tokens, JWTs, private-key blocks, connection strings, and more) is kept for detection only. Matches are recorded with the value replaced by its length, such as `<redacted:52ch>`. Removed outright: WiFi password dumps, clipboard printing, PasswordVault dumping, DPAPI decryption, history echoing. You learn that a secret exists and where it lives. That is enough to rotate it, and too little to leak it from a report left on a share.
 
 ### Credential exposure
 
@@ -337,7 +337,7 @@ No, but a standard-user run is partial. The script detects elevation at start, p
 
 ### Will it print or save the passwords and keys it finds?
 
-No. A match is stored as its length and last four characters, for example `<redacted:52ch, ends ...Xy9a>`, along with the file or registry path. The value itself is not written to the console or to any report.
+No. A match is stored as its length only, for example `<redacted:52ch>`, along with the file or registry path. The value itself is not written to the console or to any report.
 
 ### What does -FullCheck add?
 
