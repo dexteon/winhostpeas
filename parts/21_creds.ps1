@@ -76,7 +76,7 @@ try {
 
 # Cached logons
 $cached = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction SilentlyContinue).CACHEDLOGONSCOUNT
-if ($null -ne $cached -and $cached -gt 4) {
+if ($null -ne $cached -and ([int]$cached) -gt 4) {
   Add-Finding -Severity Low -Category 'Credentials' -Title "Cached domain logon count high ($cached)" `
     -Remediation 'Reduce CACHEDLOGONSCOUNT to <= 4 (MS baseline) to limit offline credential extraction.'
 }
