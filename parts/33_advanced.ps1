@@ -81,7 +81,7 @@ try {
     # logic flagged anything not starting with %SystemRoot%, which fired on
     # every legitimate vendor recovery script.
     $isObf = $fc -match $script:ObfPattern
-    $isOutside = $fc -notmatch '(?i)^"?(%SystemRoot%|C:\\Windows|C:\\Program Files)'
+    $isOutside = $fc -notmatch '(?i)^"?(%SystemRoot%\\|C:\\Windows\\|C:\\Program Files( \(x86\))?\\)'
     if ($isObf -or $isOutside) {
       Add-Finding -Severity High -Category 'Persistence' -Title ("Service recovery command is non-standard: {0}" -f $s.Name) `
         -Detail ("FailureCommand: {0} - runs as SYSTEM when the service crashes, so an attacker can trigger it on demand." -f $fc) `
@@ -107,7 +107,7 @@ try {
       $dll = (Get-ItemProperty "HKLM:\SOFTWARE\Classes\CLSID\$clsid\InprocServer32" -ErrorAction SilentlyContinue).'(default)'
       # Defender's own provider (MpOav.dll) ships from the versioned platform
       # directory under ProgramData, which is ACL-protected - treat it as trusted.
-      if ($dll -and $dll -notmatch '(?i)^"?(C:\\Windows|C:\\Program Files|%ProgramFiles%|C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\)') {
+      if ($dll -and $dll -notmatch '(?i)^"?(C:\\Windows\\|C:\\Program Files( \(x86\))?\\|%ProgramFiles%\\|C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\)') {
         Add-Finding -Severity Critical -Category 'Obfuscation' -Title ("AMSI provider DLL outside protected path: {0}" -f $clsid) `
           -Detail ("DLL: {0} - a rogue AMSI provider can silently pass all content as clean." -f $dll) `
           -Evidence $clsid `
