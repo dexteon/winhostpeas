@@ -13,8 +13,13 @@ function Get-Redacted {
   if ($null -eq $Value) { return $null }
   $s = [string]$Value
   if ($s.Length -le 4) { return '<redacted:' + $s.Length + 'ch>' }
-  $fp = $s.Substring($s.Length - 4)
-  return ('<redacted:{0}ch, ends ...{1}>' -f $s.Length, $fp)
+  $fp = ''
+  try {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $fp = ([System.BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($s))) -replace '-', '').Substring(0, 8).ToLower()
+    $sha.Dispose()
+  } catch { }
+  return ('<redacted:{0}ch, sha256:{1}>' -f $s.Length, $fp)
 }
 
 function Add-Finding {
