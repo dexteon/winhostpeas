@@ -113,9 +113,9 @@ try {
     # not part of Server), so AV presence is judged from Defender and the service table.
     $scDetail = 'root\SecurityCenter2 AntiVirusProduct is not available on Server SKUs. AV presence judged from Defender running mode and the EDR/AV service table.'
     $avSev = 'Info'
-    if ($amMode -match 'Passive' -and $sfEdrRunning.Count -eq 0 -and $edrLines.Count -eq 0) { $avSev = 'High' }
+    if (($amMode -notmatch 'Normal|EDR Block') -and $sfEdrRunning.Count -eq 0 -and $edrLines.Count -eq 0) { $avSev = 'High' }
     Add-Finding -Severity $avSev -Category 'Detection' `
-      -Title $(if ($avSev -eq 'High') { 'Defender in passive mode with no other AV/EDR agent running (Server)' } else { 'AV / EDR presence (Server)' }) `
+      -Title $(if ($avSev -eq 'High') { 'Defender not actively protecting and no other AV/EDR agent running (Server)' } else { 'AV / EDR presence (Server)' }) `
       -Detail ($scDetail + ' Defender AMRunningMode: ' + $amMode + '. T1562.001 (impair defenses).') `
       -Evidence $(if ($edrLines.Count) { $edrLines -join ' | ' } else { 'No third-party AV/EDR service from the known table is installed.' }) `
       -Remediation $(if ($avSev -eq 'High') { 'A passive-mode Defender with no primary product means no real-time prevention. Install and onboard an EDR, or return Defender to active mode.' } else { 'Confirm the listed product is the intended primary AV/EDR and that it is running.' })
