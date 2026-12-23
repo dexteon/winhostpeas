@@ -132,6 +132,7 @@ try {
     $excl += $prefs.ExclusionProcess
     $excl += $prefs.ExclusionExtension
   }
+  $excl = @($excl | Where-Object { $_ -and $_ -notmatch '^N/A' })
   # Get-MpPreference returns only the exclusions visible to the caller. A standard
   # user sees a subset (measured: 3 of 28 on a test host), so the count must never
   # be presented as complete unless the scan is elevated.
