@@ -49,7 +49,7 @@ function Get-PeGroupMembers {
         $sid = ''
         try { $sid = (New-Object Security.Principal.SecurityIdentifier($t.InvokeMember('objectSid', 'GetProperty', $null, $m, $null), 0)).Value } catch { }
         $name = ($path -replace '^WinNT://', '') -replace '/', '\'
-        $src = if ($path -like ("WinNT://{0}/*" -f $env:COMPUTERNAME)) { 'Local' } else { 'Other' }
+        $src = if ($path -match ('^WinNT://([^/]+/)?{0}/[^/]+$' -f [regex]::Escape($env:COMPUTERNAME))) { 'Local' } else { 'Other' }
         $members.Add([pscustomobject]@{ Name = $name; Sid = $sid; Class = $cls; Source = $src })
       }
       $ok = $true
