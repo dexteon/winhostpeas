@@ -98,7 +98,7 @@ if ($FullCheck) {
   )
   foreach ($rt in $regTargets) {
     if (-not (Test-Path $rt)) { continue }
-    Get-ChildItem $rt -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1000 | ForEach-Object {
+    @(Get-Item $rt -ErrorAction SilentlyContinue) + @(Get-ChildItem $rt -Recurse -ErrorAction SilentlyContinue) | Select-Object -First 1000 | ForEach-Object {
       $key = $_
       foreach ($p in @($key.Property)) {
         $v = $null
