@@ -43,7 +43,9 @@ $shellObjDefaults = @('webcheck')
 foreach ($k in $extraRunKeys) {
   if (-not (Test-Path $k.Path)) { continue }
   $props = Get-ItemProperty $k.Path -ErrorAction SilentlyContinue
-  if (-not $props) { continue }
+  # A key that has only subkeys returns no properties. That is the normal RunOnceEx
+  # layout, so do not skip it here or the subkey walk below never runs.
+  if (-not $props -and $k.Path -notmatch 'RunOnceEx') { continue }
   foreach ($v in $props.PSObject.Properties) {
     if (($v.Name -in 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider') -or -not $v.Value) { continue }
     if ($k.Path -match 'RunOnceEx' -and $v.Name -in 'Flags', 'Title') { continue }
@@ -65,6 +67,7 @@ foreach ($k in $extraRunKeys) {
       if (-not $sp) { continue }
       foreach ($sv in $sp.PSObject.Properties) {
         if (($sv.Name -in 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider') -or -not $sv.Value) { continue }
+        if ($sv.Name -eq '(default)') { continue }  # the section title, never executed
         $hash = Get-SuspectHash ([string]$sv.Value)
         Add-Finding -Severity High -Category 'Persistence' -Title ('Autostart entry in RunOnceEx\{0}' -f $sub.PSChildName) `
           -Detail ('{0} = {1} || {2}' -f $sv.Name, $sv.Value, $k.Note) `
