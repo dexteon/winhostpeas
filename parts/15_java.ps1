@@ -342,6 +342,6 @@ else {
   if ($unknown.Count -gt 0) { $sumParts += "{0} uncertain (Java 8 / vendor-specific)" -f $unknown.Count }
   Add-Finding -Severity $(if ($affected.Count -gt 0) { 'Critical' } elseif ($unknown.Count -gt 0) { 'Low' } else { 'Info' }) -Category 'Java' `
     -Title "Java runtime summary: $($sumParts -join ', ')" `
-    -Detail ($javaUnique | ForEach-Object { "  {0} | {1}" -f (Format-JavaVersion $_), (Get-FirstNonEmpty $_.ExePath $_.InstallPath $_.JavaHome 'n/a') } -join "`n") `
+    -Detail (($javaUnique | ForEach-Object { "  {0} | {1}" -f (Format-JavaVersion $_), (Get-FirstNonEmpty $_.ExePath $_.InstallPath $_.JavaHome 'n/a') }) -join "`n") `
     -Remediation 'Prioritize upgrading any VULNERABLE runtimes. For uncertain (Java 8), confirm vendor/build against Oracle CPU.'
 }

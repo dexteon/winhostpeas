@@ -8,13 +8,11 @@ $script:Findings = New-Object System.Collections.Generic.List[object]
 $script:FindingsByName = @{}
 
 function Get-Redacted {
-  # return length + fingerprint only, never the value
+  # length only: a hash would let a reader test password guesses offline
   param($Value)
   if ($null -eq $Value) { return $null }
   $s = [string]$Value
-  if ($s.Length -le 4) { return '<redacted:' + $s.Length + 'ch>' }
-  $fp = $s.Substring($s.Length - 4)
-  return ('<redacted:{0}ch, ends ...{1}>' -f $s.Length, $fp)
+  return ('<redacted:{0}ch>' -f $s.Length)
 }
 
 function Add-Finding {

@@ -23,9 +23,7 @@ function Get-Redacted {
   param($Value)
   if ($null -eq $Value) { return $null }
   $s = [string]$Value
-  if ($s.Length -le 4) { return '<redacted:' + $s.Length + 'ch>' }
-  $fp = $s.Substring($s.Length - 4)
-  return ('<redacted:{0}ch, ends ...{1}>' -f $s.Length, $fp)
+  return ('<redacted:{0}ch>' -f $s.Length)
 }
 
 function Add-Finding {
@@ -636,6 +634,7 @@ try {
     $excl += $prefs.ExclusionProcess
     $excl += $prefs.ExclusionExtension
   }
+  $excl = @($excl | Where-Object { $_ -and $_ -notmatch '^N/A' })
 
   $exclPartial = -not $script:IsElevated
   if ($excl.Count -gt 0) {
@@ -907,7 +906,7 @@ try {
 }
 
 $cached = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction SilentlyContinue).CACHEDLOGONSCOUNT
-if ($null -ne $cached -and $cached -gt 4) {
+if ($null -ne $cached -and ([int]$cached) -gt 4) {
   Add-Finding -Severity Low -Category 'Credentials' -Title "Cached domain logon count high ($cached)" `
     -Remediation 'Reduce CACHEDLOGONSCOUNT to <= 4 (MS baseline) to limit offline credential extraction.'
 }
@@ -2204,7 +2203,7 @@ if ($FullCheck) {
   )
   foreach ($rt in $regTargets) {
     if (-not (Test-Path $rt)) { continue }
-    Get-ChildItem $rt -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1000 | ForEach-Object {
+    @(Get-Item $rt -ErrorAction SilentlyContinue) + @(Get-ChildItem $rt -Recurse -ErrorAction SilentlyContinue) | Select-Object -First 1000 | ForEach-Object {
       $key = $_
       foreach ($p in @($key.Property)) {
         $v = $null
@@ -2541,7 +2540,7 @@ else {
   if ($unknown.Count -gt 0) { $sumParts += "{0} uncertain (Java 8 / vendor-specific)" -f $unknown.Count }
   Add-Finding -Severity $(if ($affected.Count -gt 0) { 'Critical' } elseif ($unknown.Count -gt 0) { 'Low' } else { 'Info' }) -Category 'Java' `
     -Title "Java runtime summary: $($sumParts -join ', ')" `
-    -Detail ($javaUnique | ForEach-Object { "  {0} | {1}" -f (Format-JavaVersion $_), (Get-FirstNonEmpty $_.ExePath $_.InstallPath $_.JavaHome 'n/a') } -join "`n") `
+    -Detail (($javaUnique | ForEach-Object { "  {0} | {1}" -f (Format-JavaVersion $_), (Get-FirstNonEmpty $_.ExePath $_.InstallPath $_.JavaHome 'n/a') }) -join "`n") `
     -Remediation 'Prioritize upgrading any VULNERABLE runtimes. For uncertain (Java 8), confirm vendor/build against Oracle CPU.'
 }
 
@@ -2726,7 +2725,7 @@ if ($loGrouped.Count -eq 0) {
 
 $portproxy = $null
 try { $portproxy = netsh interface portproxy show all 2>$null } catch { }
-$ppRules = @($portproxy | Where-Object { $_ -match '^\s*tcp\s|^tcpv6' })
+$ppRules = @($portproxy | Where-Object { $_ -match '^\s*tcp\s|^tcpv6' -or $_ -match '^\s*[0-9A-Fa-f\.:\*]+\s+\d+\s+\S+\s+\d+\s*$' })
 if ($ppRules.Count -gt 0) {
   foreach ($r in $ppRules) {
     Add-Finding -Severity High -Category 'Loopback' -Title ('netsh portproxy rule: {0}' -f $r.Trim()) `
@@ -2765,7 +2764,7 @@ else {
 
 try {
   $hostsLo = Get-Content "$env:windir\System32\drivers\etc\hosts" -ErrorAction Stop |
-    Where-Object { $_ -match '^\s*(127\.|::1)\s' -and $_ -notmatch 'localhost' }
+    Where-Object { $_ -match '^\s*(127\.\d+\.\d+\.\d+|::1)\s' -and $_ -notmatch 'localhost' }
   if (@($hostsLo).Count -gt 0) {
     foreach ($h in @($hostsLo)) {
       Add-Finding -Severity Low -Category 'Loopback' -Title ('hosts loopback override: {0}' -f $h.Trim()) `
@@ -2840,15 +2839,16 @@ else {
       }
       foreach ($app in $site.Applications) {
         $root = $app.VirtualDirectories | Select-Object -First 1
-        if ($root -and $root.PhysicalPath -and (Test-Path $root.PhysicalPath)) {
+        $ppRoot = if ($root -and $root.PhysicalPath) { [Environment]::ExpandEnvironmentVariables($root.PhysicalPath) } else { $null }
+        if ($ppRoot -and (Test-Path $ppRoot)) {
           $acl = $null
-          try { $acl = Get-Acl -LiteralPath $root.PhysicalPath -ErrorAction SilentlyContinue } catch { }
+          try { $acl = Get-Acl -LiteralPath $ppRoot -ErrorAction SilentlyContinue } catch { }
           if ($acl) {
             $w = Get-IisWriteAce -ACLObject $acl
             if ($w) {
-              Add-Finding -Severity High -Category 'IIS' -Title ("Web root writable by non-admin: {0}" -f $root.PhysicalPath) `
+              Add-Finding -Severity High -Category 'IIS' -Title ("Web root writable by non-admin: {0}" -f $ppRoot) `
                 -Detail ("Site: {0} | {1} ({2}) granted {3} - webshell drop-in." -f $site.Name, $w.Name, $w.Sid, $w.Rights) `
-                -Evidence $root.PhysicalPath `
+                -Evidence $ppRoot `
                 -Remediation 'Web roots should be read-only for app-pool identities and Users; writers need explicit ACLs.'
             }
           }
@@ -2924,7 +2924,7 @@ else {
       }
     }
   }
-  $webRoots = $webRoots | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
+  $webRoots = $webRoots | Where-Object { $_ } | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) } | Where-Object { Test-Path $_ } | Select-Object -Unique
   foreach ($wr in $webRoots) {
     $cfgFiles = @(Get-ChildItem -LiteralPath $wr -Recurse -Filter 'web.config' -ErrorAction SilentlyContinue | Select-Object -First 50)
     foreach ($cfg in $cfgFiles) {
@@ -3531,7 +3531,7 @@ try {
       $ips = Get-ItemProperty "$($k.PSPath)\InprocServer32" -ErrorAction SilentlyContinue
       if (-not $ips -or -not $ips.'(default)') { continue }
       $dll = [Environment]::ExpandEnvironmentVariables(("$($ips.'(default)')").Trim().Trim('"'))
-      if ($dll -match '^[A-Za-z]:\\(Windows|Program Files|Program Files \(x86\))\\') { $sysCount++; continue }
+      if ($dll -match '^[A-Za-z]:\\(Windows|Program Files|Program Files \(x86\))\\' -and $dll -notmatch '(?i)\\(Temp|Tasks)\\') { $sysCount++; continue }
       $sig = $null; $hash = ''; $exists = $false
       try {
         if ($dll -and (Test-Path -LiteralPath $dll -PathType Leaf)) {
@@ -3660,14 +3660,25 @@ try {
 } catch { }
 
 try {
-  $helpers = Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Netsh' -ErrorAction SilentlyContinue | ForEach-Object {
-    $p = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).'(default)'
-    if ($p) { [pscustomobject]@{ Helper = $_.PSChildName; Dll = $p } }
+  $helpers = @()
+  $netshKey = Get-Item 'HKLM:\SOFTWARE\Microsoft\Netsh' -ErrorAction SilentlyContinue
+  if ($netshKey) {
+    foreach ($vn in $netshKey.GetValueNames()) {
+      if (-not $vn) { continue }
+      $dll = "$($netshKey.GetValue($vn))"
+      if ($dll) { $helpers += [pscustomobject]@{ Helper = $vn; Dll = $dll } }
+    }
   }
   foreach ($h in @($helpers)) {
-    if ($h -and $h.Dll -notmatch '^C:\\(Windows|Program Files)') {
+    if (-not $h) { continue }
+    $dll = $h.Dll.Trim().Trim('"')
+    $hasPath = $dll -match '[\\/]'
+    $resolved = if ($hasPath) { [Environment]::ExpandEnvironmentVariables($dll) } else { Join-Path $env:windir "System32\$dll" }
+    $suspPath = $hasPath -and ($resolved -notmatch '(?i)^"?[A-Za-z]:\\(Windows\\|Program Files\\|Program Files \(x86\)\\)')
+    $missing = -not (Test-Path -LiteralPath $resolved)
+    if ($suspPath -or $missing) {
       Add-Finding -Severity High -Category 'Persistence' -Title ("netsh helper DLL outside standard path: {0}" -f $h.Helper) `
-        -Detail ("DLL: {0} - netsh.exe loads it at every invocation." -f $h.Dll) `
+        -Detail ("DLL: {0} (resolved: {1}) - netsh.exe loads it at every invocation." -f $h.Dll, $resolved) `
         -Remediation 'Remove via the helper key; netsh helper persistence runs as the calling user (often admin).'
     }
   }
@@ -4239,7 +4250,7 @@ try {
     if (-not $fc) { continue }
 
     $isObf = $fc -match $script:ObfPattern
-    $isOutside = $fc -notmatch '(?i)^"?(%SystemRoot%|C:\\Windows|C:\\Program Files)'
+    $isOutside = $fc -notmatch '(?i)^"?(%SystemRoot%\\|C:\\Windows\\|C:\\Program Files( \(x86\))?\\)'
     if ($isObf -or $isOutside) {
       Add-Finding -Severity High -Category 'Persistence' -Title ("Service recovery command is non-standard: {0}" -f $s.Name) `
         -Detail ("FailureCommand: {0} - runs as SYSTEM when the service crashes, so an attacker can trigger it on demand." -f $fc) `
@@ -4261,7 +4272,7 @@ try {
       $clsid = $p.PSChildName
       $dll = (Get-ItemProperty "HKLM:\SOFTWARE\Classes\CLSID\$clsid\InprocServer32" -ErrorAction SilentlyContinue).'(default)'
 
-      if ($dll -and $dll -notmatch '(?i)^"?(C:\\Windows|C:\\Program Files|%ProgramFiles%|C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\)') {
+      if ($dll -and $dll -notmatch '(?i)^"?(C:\\Windows\\|C:\\Program Files( \(x86\))?\\|%ProgramFiles%\\|C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\)') {
         Add-Finding -Severity Critical -Category 'Obfuscation' -Title ("AMSI provider DLL outside protected path: {0}" -f $clsid) `
           -Detail ("DLL: {0} - a rogue AMSI provider can silently pass all content as clean." -f $dll) `
           -Evidence $clsid `
@@ -4413,9 +4424,11 @@ $shellObjDefaults = @('webcheck')
 foreach ($k in $extraRunKeys) {
   if (-not (Test-Path $k.Path)) { continue }
   $props = Get-ItemProperty $k.Path -ErrorAction SilentlyContinue
-  if (-not $props) { continue }
+
+  if (-not $props -and $k.Path -notmatch 'RunOnceEx') { continue }
   foreach ($v in $props.PSObject.Properties) {
-    if ($v.Name -like 'PS*' -or -not $v.Value) { continue }
+    if (($v.Name -in 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider') -or -not $v.Value) { continue }
+    if ($k.Path -match 'RunOnceEx' -and $v.Name -in 'Flags', 'Title') { continue }
     if ($k.Path -match 'ShellServiceObjectDelayLoad' -and $shellObjDefaults -contains $v.Name.ToLower()) {
       Add-Finding -Severity Info -Category 'Persistence' -Title ('ShellServiceObjectDelayLoad at expected default ({0})' -f $v.Name)
       continue
@@ -4425,6 +4438,22 @@ foreach ($k in $extraRunKeys) {
       -Detail ('{0} = {1} || {2}' -f $v.Name, $v.Value, $k.Note) `
       -Evidence ('{0} :: {1}{2}' -f $k.Path, $v.Name, $(if ($hash) { " :: SHA256 $hash" } else { '' })) `
       -Remediation 'Validate against the golden image. These legacy and policy autostart keys are rarely used legitimately, so any entry deserves attribution.'
+  }
+
+  if ($k.Path -match 'RunOnceEx') {
+    foreach ($sub in @(Get-ChildItem $k.Path -ErrorAction SilentlyContinue)) {
+      $sp = Get-ItemProperty $sub.PSPath -ErrorAction SilentlyContinue
+      if (-not $sp) { continue }
+      foreach ($sv in $sp.PSObject.Properties) {
+        if (($sv.Name -in 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider') -or -not $sv.Value) { continue }
+        if ($sv.Name -eq '(default)') { continue }  
+        $hash = Get-SuspectHash ([string]$sv.Value)
+        Add-Finding -Severity High -Category 'Persistence' -Title ('Autostart entry in RunOnceEx\{0}' -f $sub.PSChildName) `
+          -Detail ('{0} = {1} || {2}' -f $sv.Name, $sv.Value, $k.Note) `
+          -Evidence ('{0}\{1} :: {2}{3}' -f $k.Path, $sub.PSChildName, $sv.Name, $(if ($hash) { " :: SHA256 $hash" } else { '' })) `
+          -Remediation 'Validate against the golden image. These legacy and policy autostart keys are rarely used legitimately, so any entry deserves attribution.'
+      }
+    }
   }
 }
 
@@ -4574,7 +4603,7 @@ if ($sm) {
 $kdKey = "$smKey\KnownDLLs"
 if (Test-Path $kdKey) {
   $kd = Get-ItemProperty $kdKey -ErrorAction SilentlyContinue
-  $entries = @($kd.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' -and $_.Name -notmatch '^DllDirectory(32)?$' })
+  $entries = @($kd.PSObject.Properties | Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' -and $_.Name -notmatch '^DllDirectory(32)?$' })
   $bad = New-Object System.Collections.Generic.List[string]
   foreach ($e in $entries) {
     $dllName = "$($e.Value)"
@@ -4912,9 +4941,9 @@ try {
 
     $scDetail = 'root\SecurityCenter2 AntiVirusProduct is not available on Server SKUs. AV presence judged from Defender running mode and the EDR/AV service table.'
     $avSev = 'Info'
-    if ($amMode -match 'Passive' -and $sfEdrRunning.Count -eq 0 -and $edrLines.Count -eq 0) { $avSev = 'High' }
+    if (($amMode -notmatch 'Normal|EDR Block') -and $sfEdrRunning.Count -eq 0 -and $edrLines.Count -eq 0) { $avSev = 'High' }
     Add-Finding -Severity $avSev -Category 'Detection' `
-      -Title $(if ($avSev -eq 'High') { 'Defender in passive mode with no other AV/EDR agent running (Server)' } else { 'AV / EDR presence (Server)' }) `
+      -Title $(if ($avSev -eq 'High') { 'Defender not actively protecting and no other AV/EDR agent running (Server)' } else { 'AV / EDR presence (Server)' }) `
       -Detail ($scDetail + ' Defender AMRunningMode: ' + $amMode + '. T1562.001 (impair defenses).') `
       -Evidence $(if ($edrLines.Count) { $edrLines -join ' | ' } else { 'No third-party AV/EDR service from the known table is installed.' }) `
       -Remediation $(if ($avSev -eq 'High') { 'A passive-mode Defender with no primary product means no real-time prevention. Install and onboard an EDR, or return Defender to active mode.' } else { 'Confirm the listed product is the intended primary AV/EDR and that it is running.' })
@@ -5433,7 +5462,7 @@ function Get-PeGroupMembers {
         $sid = ''
         try { $sid = (New-Object Security.Principal.SecurityIdentifier($t.InvokeMember('objectSid', 'GetProperty', $null, $m, $null), 0)).Value } catch { }
         $name = ($path -replace '^WinNT://', '') -replace '/', '\'
-        $src = if ($path -like ("WinNT://{0}/*" -f $env:COMPUTERNAME)) { 'Local' } else { 'Other' }
+        $src = if ($path -match ('^WinNT://([^/]+/)?{0}/[^/]+$' -f [regex]::Escape($env:COMPUTERNAME))) { 'Local' } else { 'Other' }
         $members.Add([pscustomobject]@{ Name = $name; Sid = $sid; Class = $cls; Source = $src })
       }
       $ok = $true

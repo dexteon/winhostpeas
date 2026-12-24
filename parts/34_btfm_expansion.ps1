@@ -43,9 +43,12 @@ $shellObjDefaults = @('webcheck')
 foreach ($k in $extraRunKeys) {
   if (-not (Test-Path $k.Path)) { continue }
   $props = Get-ItemProperty $k.Path -ErrorAction SilentlyContinue
-  if (-not $props) { continue }
+  # A key that has only subkeys returns no properties. That is the normal RunOnceEx
+  # layout, so do not skip it here or the subkey walk below never runs.
+  if (-not $props -and $k.Path -notmatch 'RunOnceEx') { continue }
   foreach ($v in $props.PSObject.Properties) {
-    if ($v.Name -like 'PS*' -or -not $v.Value) { continue }
+    if (($v.Name -in 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider') -or -not $v.Value) { continue }
+    if ($k.Path -match 'RunOnceEx' -and $v.Name -in 'Flags', 'Title') { continue }
     if ($k.Path -match 'ShellServiceObjectDelayLoad' -and $shellObjDefaults -contains $v.Name.ToLower()) {
       Add-Finding -Severity Info -Category 'Persistence' -Title ('ShellServiceObjectDelayLoad at expected default ({0})' -f $v.Name)
       continue
@@ -55,6 +58,23 @@ foreach ($k in $extraRunKeys) {
       -Detail ('{0} = {1} || {2}' -f $v.Name, $v.Value, $k.Note) `
       -Evidence ('{0} :: {1}{2}' -f $k.Path, $v.Name, $(if ($hash) { " :: SHA256 $hash" } else { '' })) `
       -Remediation 'Validate against the golden image. These legacy and policy autostart keys are rarely used legitimately, so any entry deserves attribution.'
+  }
+  # RunOnceEx stores its real payloads under numbered section subkeys, not as
+  # top-level values, so recurse one level to reach them.
+  if ($k.Path -match 'RunOnceEx') {
+    foreach ($sub in @(Get-ChildItem $k.Path -ErrorAction SilentlyContinue)) {
+      $sp = Get-ItemProperty $sub.PSPath -ErrorAction SilentlyContinue
+      if (-not $sp) { continue }
+      foreach ($sv in $sp.PSObject.Properties) {
+        if (($sv.Name -in 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider') -or -not $sv.Value) { continue }
+        if ($sv.Name -eq '(default)') { continue }  # the section title, never executed
+        $hash = Get-SuspectHash ([string]$sv.Value)
+        Add-Finding -Severity High -Category 'Persistence' -Title ('Autostart entry in RunOnceEx\{0}' -f $sub.PSChildName) `
+          -Detail ('{0} = {1} || {2}' -f $sv.Name, $sv.Value, $k.Note) `
+          -Evidence ('{0}\{1} :: {2}{3}' -f $k.Path, $sub.PSChildName, $sv.Name, $(if ($hash) { " :: SHA256 $hash" } else { '' })) `
+          -Remediation 'Validate against the golden image. These legacy and policy autostart keys are rarely used legitimately, so any entry deserves attribution.'
+      }
+    }
   }
 }
 
@@ -227,7 +247,7 @@ if ($sm) {
 $kdKey = "$smKey\KnownDLLs"
 if (Test-Path $kdKey) {
   $kd = Get-ItemProperty $kdKey -ErrorAction SilentlyContinue
-  $entries = @($kd.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' -and $_.Name -notmatch '^DllDirectory(32)?$' })
+  $entries = @($kd.PSObject.Properties | Where-Object { $_.Name -notin 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider' -and $_.Name -notmatch '^DllDirectory(32)?$' })
   $bad = New-Object System.Collections.Generic.List[string]
   foreach ($e in $entries) {
     $dllName = "$($e.Value)"

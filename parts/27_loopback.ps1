@@ -49,7 +49,7 @@ if ($loGrouped.Count -eq 0) {
 # 3) netsh portproxy rules (classic tunnel/relay persistence)
 $portproxy = $null
 try { $portproxy = netsh interface portproxy show all 2>$null } catch { }
-$ppRules = @($portproxy | Where-Object { $_ -match '^\s*tcp\s|^tcpv6' })
+$ppRules = @($portproxy | Where-Object { $_ -match '^\s*tcp\s|^tcpv6' -or $_ -match '^\s*[0-9A-Fa-f\.:\*]+\s+\d+\s+\S+\s+\d+\s*$' })
 if ($ppRules.Count -gt 0) {
   foreach ($r in $ppRules) {
     Add-Finding -Severity High -Category 'Loopback' -Title ('netsh portproxy rule: {0}' -f $r.Trim()) `
@@ -91,7 +91,7 @@ else {
 # 6) hosts-file loopback overrides (traffic silently redirected to self)
 try {
   $hostsLo = Get-Content "$env:windir\System32\drivers\etc\hosts" -ErrorAction Stop |
-    Where-Object { $_ -match '^\s*(127\.|::1)\s' -and $_ -notmatch 'localhost' }
+    Where-Object { $_ -match '^\s*(127\.\d+\.\d+\.\d+|::1)\s' -and $_ -notmatch 'localhost' }
   if (@($hostsLo).Count -gt 0) {
     foreach ($h in @($hostsLo)) {
       Add-Finding -Severity Low -Category 'Loopback' -Title ('hosts loopback override: {0}' -f $h.Trim()) `

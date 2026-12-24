@@ -70,15 +70,16 @@ else {
       # Physical path + writability check
       foreach ($app in $site.Applications) {
         $root = $app.VirtualDirectories | Select-Object -First 1
-        if ($root -and $root.PhysicalPath -and (Test-Path $root.PhysicalPath)) {
+        $ppRoot = if ($root -and $root.PhysicalPath) { [Environment]::ExpandEnvironmentVariables($root.PhysicalPath) } else { $null }
+        if ($ppRoot -and (Test-Path $ppRoot)) {
           $acl = $null
-          try { $acl = Get-Acl -LiteralPath $root.PhysicalPath -ErrorAction SilentlyContinue } catch { }
+          try { $acl = Get-Acl -LiteralPath $ppRoot -ErrorAction SilentlyContinue } catch { }
           if ($acl) {
             $w = Get-IisWriteAce -ACLObject $acl
             if ($w) {
-              Add-Finding -Severity High -Category 'IIS' -Title ("Web root writable by non-admin: {0}" -f $root.PhysicalPath) `
+              Add-Finding -Severity High -Category 'IIS' -Title ("Web root writable by non-admin: {0}" -f $ppRoot) `
                 -Detail ("Site: {0} | {1} ({2}) granted {3} - webshell drop-in." -f $site.Name, $w.Name, $w.Sid, $w.Rights) `
-                -Evidence $root.PhysicalPath `
+                -Evidence $ppRoot `
                 -Remediation 'Web roots should be read-only for app-pool identities and Users; writers need explicit ACLs.'
             }
           }
@@ -159,7 +160,7 @@ else {
       }
     }
   }
-  $webRoots = $webRoots | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
+  $webRoots = $webRoots | Where-Object { $_ } | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) } | Where-Object { Test-Path $_ } | Select-Object -Unique
   foreach ($wr in $webRoots) {
     $cfgFiles = @(Get-ChildItem -LiteralPath $wr -Recurse -Filter 'web.config' -ErrorAction SilentlyContinue | Select-Object -First 50)
     foreach ($cfg in $cfgFiles) {

@@ -112,7 +112,7 @@ try {
       $ips = Get-ItemProperty "$($k.PSPath)\InprocServer32" -ErrorAction SilentlyContinue
       if (-not $ips -or -not $ips.'(default)') { continue }
       $dll = [Environment]::ExpandEnvironmentVariables(("$($ips.'(default)')").Trim().Trim('"'))
-      if ($dll -match '^[A-Za-z]:\\(Windows|Program Files|Program Files \(x86\))\\') { $sysCount++; continue }
+      if ($dll -match '^[A-Za-z]:\\(Windows|Program Files|Program Files \(x86\))\\' -and $dll -notmatch '(?i)\\(Temp|Tasks)\\') { $sysCount++; continue }
       $sig = $null; $hash = ''; $exists = $false
       try {
         if ($dll -and (Test-Path -LiteralPath $dll -PathType Leaf)) {
@@ -247,14 +247,25 @@ try {
 
 # --- netsh helpers ---
 try {
-  $helpers = Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Netsh' -ErrorAction SilentlyContinue | ForEach-Object {
-    $p = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).'(default)'
-    if ($p) { [pscustomobject]@{ Helper = $_.PSChildName; Dll = $p } }
+  $helpers = @()
+  $netshKey = Get-Item 'HKLM:\SOFTWARE\Microsoft\Netsh' -ErrorAction SilentlyContinue
+  if ($netshKey) {
+    foreach ($vn in $netshKey.GetValueNames()) {
+      if (-not $vn) { continue }
+      $dll = "$($netshKey.GetValue($vn))"
+      if ($dll) { $helpers += [pscustomobject]@{ Helper = $vn; Dll = $dll } }
+    }
   }
   foreach ($h in @($helpers)) {
-    if ($h -and $h.Dll -notmatch '^C:\\(Windows|Program Files)') {
+    if (-not $h) { continue }
+    $dll = $h.Dll.Trim().Trim('"')
+    $hasPath = $dll -match '[\\/]'
+    $resolved = if ($hasPath) { [Environment]::ExpandEnvironmentVariables($dll) } else { Join-Path $env:windir "System32\$dll" }
+    $suspPath = $hasPath -and ($resolved -notmatch '(?i)^"?[A-Za-z]:\\(Windows\\|Program Files\\|Program Files \(x86\)\\)')
+    $missing = -not (Test-Path -LiteralPath $resolved)
+    if ($suspPath -or $missing) {
       Add-Finding -Severity High -Category 'Persistence' -Title ("netsh helper DLL outside standard path: {0}" -f $h.Helper) `
-        -Detail ("DLL: {0} - netsh.exe loads it at every invocation." -f $h.Dll) `
+        -Detail ("DLL: {0} (resolved: {1}) - netsh.exe loads it at every invocation." -f $h.Dll, $resolved) `
         -Remediation 'Remove via the helper key; netsh helper persistence runs as the calling user (often admin).'
     }
   }
