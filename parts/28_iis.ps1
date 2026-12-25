@@ -137,11 +137,12 @@ else {
     $rver = '{0}.{1}.{2}.{3}' -f $rv.FileMajorPart, $rv.FileMinorPart, $rv.FileBuildPart, $rv.FilePrivatePart
     Add-Finding -Severity Info -Category 'IIS' -Title ("IIS URL Rewrite module installed: v{0}" -f $rver) `
       -Detail 'Rewrite is internet-reachable logic: inbound/outbound rules in web.config can leak or redirect.'
-    $fileVerNum = [double]('{0}.{1}' -f $rv.FileMajorPart, $rv.FileMinorPart)
-    $buildNum = [int]$rv.FileBuildPart
-    if ($fileVerNum -lt 2.1 -or ($fileVerNum -eq 2.1 -and $buildNum -lt 2105)) {
+    # The file version is not the product version: product 2.0 shipped rewrite.dll 7.1.761 and
+    # 7.1.871, and the current 2.1 installer ships 7.1.1993.
+    $fileVer = New-Object System.Version $rv.FileMajorPart, $rv.FileMinorPart, $rv.FileBuildPart
+    if ($fileVer -lt [version]'7.1.1993') {
       Add-Finding -Severity Medium -Category 'IIS' -Title ("IIS URL Rewrite v{0} is outdated" -f $rver) `
-        -Detail 'Older Rewrite 2.x builds have published security fixes (e.g. spoofing/info-disclosure class advisories).' `
+        -Detail 'rewrite.dll is older than 7.1.1993, the build in the current URL Rewrite 2.1 installer. Builds before 7.1.1909 also cache responses of rules that depend on the Host header.' `
         -Remediation 'Upgrade to the latest URL Rewrite 2.1 from Microsoft; verify against the advisory list.'
     }
     # Rewrite rules referenced in web.configs get scanned below with the file sweep
@@ -327,7 +328,7 @@ try {
         -Remediation 'Set the client AllowUnencrypted to false so outbound WinRM sessions always negotiate message encryption.'
     }
     if ($cliBasic -eq 'true' -or $cliDigest -eq 'true') {
-      Add-Finding -Severity Low -Category 'RemoteMgmt' -Title ('WinRM client allows {0} authentication' -f (@($(if ($cliBasic -eq 'true') { 'Basic' }), $(if ($cliDigest -eq 'true') { 'Digest' })) | Where-Object { $_ }) -join ' and ') `
+      Add-Finding -Severity Low -Category 'RemoteMgmt' -Title ('WinRM client allows {0} authentication' -f ((@($(if ($cliBasic -eq 'true') { 'Basic' }), $(if ($cliDigest -eq 'true') { 'Digest' })) | Where-Object { $_ }) -join ' and ')) `
         -Evidence "$cliBase\Auth" `
         -Remediation 'Disable Basic and Digest on the WinRM client (CIS 18.10.89.1.x); keep Kerberos and Negotiate.'
     }
