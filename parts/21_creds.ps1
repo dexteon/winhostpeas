@@ -128,7 +128,8 @@ if (Test-Path 'HKCU:\SOFTWARE\SimonTatham\PuTTY\Sessions') {
 # failure is reported as "not assessed", never as 0 keys.
 if (Test-Path 'HKCU:\Software\OpenSSH\Agent\Keys') {
   try {
-    $n = @((Get-Item 'HKCU:\Software\OpenSSH\Agent\Keys' -ErrorAction Stop).Property).Count
+    # ssh-agent stores one subkey per key, not one value.
+    $n = @(Get-ChildItem 'HKCU:\Software\OpenSSH\Agent\Keys' -ErrorAction Stop).Count
     if ($n -gt 0) {
       Add-Finding -Severity Medium -Category 'Credentials' -Title "$n SSH key(s) registered in ssh-agent" `
         -Remediation 'Verify these are authorized; ssh-agent keys are extractable by SYSTEM-level code.'
