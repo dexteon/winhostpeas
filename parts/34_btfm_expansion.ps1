@@ -38,8 +38,9 @@ $extraRunKeys = @(
   @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad'; Note = 'Shell service objects load into explorer.exe at logon' }
 )
 # WebCheck ships with Windows and is present on every install, so flagging it
-# would put a High finding on every clean host.
-$shellObjDefaults = @('webcheck')
+# would put a High finding on every clean host. The value must also be one of the two
+# class ids of webcheck.dll, or any payload could hide behind the name.
+$shellObjDefaults = @{ webcheck = @('{E6FB5E20-DE35-11CF-9C87-00AA005127ED}', '{08165EA0-E946-11CF-9C87-00AA005127ED}') }
 foreach ($k in $extraRunKeys) {
   if (-not (Test-Path $k.Path)) { continue }
   $props = Get-ItemProperty $k.Path -ErrorAction SilentlyContinue
@@ -47,7 +48,8 @@ foreach ($k in $extraRunKeys) {
   foreach ($v in $props.PSObject.Properties) {
     if (($v.Name -in 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider') -or -not $v.Value) { continue }
     if ($k.Path -match 'RunOnceEx' -and $v.Name -in 'Flags', 'Title') { continue }
-    if ($k.Path -match 'ShellServiceObjectDelayLoad' -and $shellObjDefaults -contains $v.Name.ToLower()) {
+    if ($k.Path -match 'ShellServiceObjectDelayLoad' -and $shellObjDefaults.ContainsKey($v.Name) -and
+        $shellObjDefaults[$v.Name] -contains ([string]$v.Value).Trim()) {
       Add-Finding -Severity Info -Category 'Persistence' -Title ('ShellServiceObjectDelayLoad at expected default ({0})' -f $v.Name)
       continue
     }

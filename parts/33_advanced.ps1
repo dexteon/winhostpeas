@@ -173,7 +173,11 @@ try {
       # in-box tasks all live under System32 by definition.
       if ($t.TaskPath -notlike '\Microsoft*') {
         $exe = ($a.Execute -replace '"', '')
-        if ($exe -match '(?i)^[A-Z]:\\(ProgramData|Users\\[^\\]+\\AppData|Temp|Public)') {
+        # Variables are also matched by name: they expand for the auditing account, not for
+        # the account the task runs as.
+        $exeFull = [System.Environment]::ExpandEnvironmentVariables($exe)
+        if ($exeFull -match '(?i)^[A-Z]:\\(ProgramData|Users\\[^\\]+\\AppData|Temp|Public)' -or
+            $exe -match '(?i)^\s*%(LOCALAPPDATA|APPDATA|TEMP|TMP|PUBLIC|ProgramData|ALLUSERSPROFILE)%') {
           Add-Finding -Severity High -Category 'Masquerading' -Title ("Task binary in user-writable path: {0}" -f $t.TaskName) `
             -Detail ("Path: {0} - an executable in a user-writable directory can be swapped without touching the task definition." -f $exe) `
             -Evidence $exe `
