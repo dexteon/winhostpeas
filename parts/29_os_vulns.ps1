@@ -215,7 +215,7 @@ $netVer = if ($releaseKey) {
   elseif ($releaseKey -ge 461808) { '4.7.2' } elseif ($releaseKey -ge 394802) { '4.6.2' } else { "4.x (release $releaseKey)" }
 } else { 'unknown' }
 Add-Finding -Severity Info -Category 'OS' -Title ".NET Framework: $netVer"
-if ($netVer -match '^4\.[0-6]' ) {
+if ($netVer -match '^4\.[0-6]' -or ($releaseKey -and $releaseKey -lt 394802)) {
   Add-Finding -Severity Medium -Category 'OS' -Title "Old .NET Framework ($netVer)" `
     -Remediation 'Upgrade to 4.8.x - older runtimes miss TLS1.2 defaults and security fixes.'
 }
@@ -262,9 +262,9 @@ else {
 # --- Depreciated crypto in .NET machine.config (SchUseStrongCrypto) ---
 foreach ($runtimeVer in @('v2.0.50727', 'v4.0.30319')) {
   foreach ($bit in @('64', '32')) {
-    $mc = "$env:windir\Microsoft.NET\Framework$($bit)\$runtimeVer\CONFIG\machine.config"
-    $mcPath = $mc -replace 'Framework64', 'Framework'
-    if ($bit -eq '64') { $mcPath = $mc }
+    # The 32-bit runtime lives in "Framework"; there is no "Framework32" folder.
+    $fwDir = if ($bit -eq '64') { 'Framework64' } else { 'Framework' }
+    $mcPath = "$env:windir\Microsoft.NET\$fwDir\$runtimeVer\CONFIG\machine.config"
     if (Test-Path $mcPath) {
       $c = $null
       try { $c = Get-Content $mcPath -Raw -ErrorAction SilentlyContinue } catch { }
