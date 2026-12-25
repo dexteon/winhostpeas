@@ -19,7 +19,8 @@ function Get-LowPrivFolderWriteAce {
     try { $sid = $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { continue }
     if (-not $script:LowPrivSids.ContainsKey($sid)) { continue }
     $rights = "$($ace.FileSystemRights)"
-    if ($rights -notmatch 'FullControl|Modify|Write|CreateFiles|ChangePermissions|TakeOwnership') { continue }
+    # Whole names: WriteAttributes or WriteExtendedAttributes alone cannot plant a file.
+    if ($rights -notmatch '\b(FullControl|Modify|Write|WriteData|CreateFiles|ChangePermissions|TakeOwnership)\b') { continue }
     $level = if ($rights -match 'FullControl') { 'FullControl' } elseif ($rights -match 'Modify') { 'Modify' }
              elseif ($rights -match 'ChangePermissions|TakeOwnership') { 'ChangePermissions/TakeOwnership' } else { 'Write' }
     return [pscustomobject]@{ Name = $script:LowPrivSids[$sid]; Sid = $sid; Level = $level; Rights = $rights }
