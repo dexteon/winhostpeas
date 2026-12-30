@@ -31,7 +31,9 @@ $ouiMap = [ordered]@{
 }
 function Get-OuiVendor([string]$Mac) {
   if (-not $Mac) { return '' }
-  $prefix = ($Mac -replace '-', '-').ToUpper().Substring(0, 8)
+  $prefix = ($Mac -replace ':', '-').ToUpper()
+  if ($prefix.Length -lt 8) { return '' }
+  $prefix = $prefix.Substring(0, 8)
   if ($ouiMap.Contains($prefix)) { return $ouiMap[$prefix] }
   return ''
 }

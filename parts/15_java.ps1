@@ -284,16 +284,16 @@ foreach ($p in $procHits) {
   }
 }
 
-# Dedupe by ExePath (or InstallPath/JavaHome)
-$seen = @{}
-$javaUnique = @()
+# Dedupe by install folder: the registry gives the home folder, the file system and the
+# process list give home\bin\java.exe. Of two hits for one folder, the one whose version
+# was read from the installation itself wins.
+$seen = [ordered]@{}
 foreach ($j in $javaAll) {
   $key = Get-FirstNonEmpty $j.ExePath $j.InstallPath $j.JavaHome ('{0}.{1}.{2}' -f $j.Major, $j.Minor, $j.Patch)
-  if (-not $seen.ContainsKey($key)) {
-    $seen[$key] = $true
-    $javaUnique += $j
-  }
+  $key = (([string]$key).Trim().Trim('"') -replace '(?i)\\bin\\javaw?\.exe$', '').TrimEnd('\').ToLower()
+  if (-not $seen.Contains($key) -or ($j.ExePath -and -not $seen[$key].ExePath)) { $seen[$key] = $j }
 }
+$javaUnique = @($seen.Values)
 
 if ($javaUnique.Count -eq 0) {
   Add-Finding -Severity Info -Category 'Java' -Title 'No Java runtime detected' `

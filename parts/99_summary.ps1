@@ -12,7 +12,8 @@ foreach ($g in $grouped) {
 }
 Write-Host ''
 Write-Host 'Top items by severity:' -ForegroundColor Cyan
-$top = $script:Findings | Where-Object { $_.Severity -in 'Critical', 'High' } | Select-Object -First 10
+$top = foreach ($sev in 'Critical', 'High') { $script:Findings | Where-Object { $_.Severity -eq $sev } }
+$top = $top | Select-Object -First 10
 if ($top) {
   foreach ($f in $top) { Write-Host ('  [{0}] {1}: {2}' -f $f.Severity, $f.Category, $f.Title) -ForegroundColor Red }
 }

@@ -99,7 +99,7 @@ catch {
 
 # Listening ports inventory (exposure map, no exploit mapping)
 $ports = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-  Where-Object { $_.LocalAddress -notmatch '::1|127\.0\.0\.1' } |
+  Where-Object { $_.LocalAddress -notmatch '^(::1|127\.[0-9.]+)$' } |
   Select-Object LocalAddress, LocalPort, OwningProcess
 if ($ports) {
   $grouped = $ports | Group-Object LocalPort | Sort-Object { [int]$_.Name }

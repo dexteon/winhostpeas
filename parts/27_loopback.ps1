@@ -64,7 +64,8 @@ else {
 # 4) SSH tunnel args in running processes
 try {
   $sshTunnels = Get-CimInstance Win32_Process -Filter "Name='ssh.exe' OR Name='plink.exe' OR Name='putty.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match '\s-[LRD]\s|\s-D\s' }
+    # Upper case only (-l is the user name). Covers "-L 8080:h:80", "-L8080:h:80" and "-fNL 8080:h:80".
+    Where-Object { $_.CommandLine -cmatch '[\s"]-[46AaCfGgKkMNnqsTtVvXxYy]*[LRD]' }
   foreach ($s in @($sshTunnels)) {
     $cmd = $s.CommandLine
     if ($cmd.Length -gt 120) { $cmd = $cmd.Substring(0, 120) + '...' }

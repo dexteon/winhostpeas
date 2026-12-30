@@ -209,7 +209,7 @@ if ($mapped.Count -gt 0 -or $recentUnic.Count -gt 0) {
 
 # 8) Firewall "allowed app" pairs that imply past comms config (subset, most recent)
 try {
-  $fwRules = @(Get-NetFirewallRule -ErrorAction Stop | Where-Object { $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' -and $_.Group -eq '' } | Select-Object -First 15)
+  $fwRules = @(Get-NetFirewallRule -ErrorAction Stop | Where-Object { $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' -and -not $_.Group } | Select-Object -First 15)
   if ($fwRules.Count -gt 0) {
     Add-Finding -Severity Info -Category 'History' -Title ('{0} custom inbound allow rules (ungrouped)' -f $fwRules.Count) `
       -Detail (($fwRules | ForEach-Object { $_.DisplayName } | Select-Object -First 15) -join ' | ') `

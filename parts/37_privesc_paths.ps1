@@ -336,7 +336,7 @@ try {
     @{ Dll = 'TSVIPSrv.dll';       Svc = 'SessionEnv'; Desc = 'Remote Desktop Configuration' }
   )
   $machPathRaw = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name Path -ErrorAction Stop).Path
-  $pathDirs = @($machPathRaw -split ';' | Where-Object { $_ -and $_.Trim() } | ForEach-Object { [System.Environment]::ExpandEnvironmentVariables($_.Trim().Trim('"')).TrimEnd('\') } | Select-Object -Unique)
+  $pathDirs = @($machPathRaw -split ';' | Where-Object { $_ -and $_.Trim() } | ForEach-Object { [System.Environment]::ExpandEnvironmentVariables($_.Trim().Trim('"')).TrimEnd('\') } | Sort-Object -Unique)  # not Select-Object -Unique: that compares case
   $sys32 = (Join-Path $env:SystemRoot 'System32').ToLower()
   $wPathDirs = @()
   foreach ($d in $pathDirs) {
@@ -351,11 +351,11 @@ try {
     $svc = $script:PeasServices | Where-Object { $_.Name -eq $ph.Svc } | Select-Object -First 1
     # Where the DLL exists today. Present in a PATH folder outside System32 = planted.
     $locs = @()
-    foreach ($d in (@($pathDirs) + @((Join-Path $env:SystemRoot 'System32'), (Join-Path $env:SystemRoot 'SysWOW64'), $env:SystemRoot) | Select-Object -Unique)) {
+    foreach ($d in (@($pathDirs) + @((Join-Path $env:SystemRoot 'System32'), (Join-Path $env:SystemRoot 'SysWOW64'), $env:SystemRoot) | Sort-Object -Unique)) {
       $f = Join-Path $d $ph.Dll
       if (Test-Path -LiteralPath $f -PathType Leaf) { $locs += $f }
     }
-    foreach ($f in ($locs | Select-Object -Unique)) {
+    foreach ($f in ($locs | Sort-Object -Unique)) {
       $sigStatus = 'unknown'; $signer = ''
       try { $sig = Get-AuthenticodeSignature -LiteralPath $f -ErrorAction Stop; $sigStatus = "$($sig.Status)"; if ($sig.SignerCertificate) { $signer = $sig.SignerCertificate.Subject } } catch { }
       $msOk = ($sigStatus -eq 'Valid' -and $signer -match 'Microsoft')
@@ -688,7 +688,14 @@ try {
       elseif ("$($app.Version)" -match '^(\d+\.\d+(\.\d+)?)') { $vs = $Matches[1] }
       if (-not $vs) { continue }
       $have = $null; try { $have = [version]$vs } catch { continue }
-      if ($have -lt [version]$w.Fixed) {
+      $fixedVer = [version]$w.Fixed
+      if ($have.Build -lt 0 -and $have.Major -eq $fixedVer.Major -and $have.Minor -eq $fixedVer.Minor) {
+        # "15.58" does not say whether 15.58.4 is installed.
+        Add-Finding -Severity Info -Category 'PrivEsc' -Title ('{0} {1}: patch level not reported, compare with {2} by hand' -f $w.Label, $vs, $w.Fixed) `
+          -Detail ('{0} (reported version {1}). {2}. Fixed in {3}.' -f $app.Software, $app.Version, $w.Ref, $w.Fixed)
+        continue
+      }
+      if ($have -lt $fixedVer) {
         $watchHits++
         Add-Finding -Severity Medium -Category 'PrivEsc' -Title ('{0} {1} predates the fix for a known local privilege escalation' -f $w.Label, $vs) `
           -Detail ('{0} (reported version {1}). {2}. Fixed in {3}.' -f $app.Software, $app.Version, $w.Ref, $w.Fixed) `
