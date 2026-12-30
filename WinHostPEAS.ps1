@@ -955,7 +955,7 @@ if (Test-Path 'HKCU:\SOFTWARE\SimonTatham\PuTTY\Sessions') {
 
 if (Test-Path 'HKCU:\Software\OpenSSH\Agent\Keys') {
   try {
-    $n = @((Get-Item 'HKCU:\Software\OpenSSH\Agent\Keys' -ErrorAction Stop).Property).Count
+    $n = @(Get-ChildItem 'HKCU:\Software\OpenSSH\Agent\Keys' -ErrorAction Stop).Count
     if ($n -gt 0) {
       Add-Finding -Severity Medium -Category 'Credentials' -Title "$n SSH key(s) registered in ssh-agent" `
         -Remediation 'Verify these are authorized; ssh-agent keys are extractable by SYSTEM-level code.'
@@ -1046,7 +1046,7 @@ function Get-LowPrivFolderWriteAce {
     try { $sid = $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { continue }
     if (-not $script:LowPrivSids.ContainsKey($sid)) { continue }
     $rights = "$($ace.FileSystemRights)"
-    if ($rights -notmatch 'FullControl|Modify|Write|CreateFiles|ChangePermissions|TakeOwnership') { continue }
+    if ($rights -notmatch '\b(FullControl|Modify|Write|WriteData|CreateFiles|ChangePermissions|TakeOwnership)\b') { continue }
     $level = if ($rights -match 'FullControl') { 'FullControl' } elseif ($rights -match 'Modify') { 'Modify' }
              elseif ($rights -match 'ChangePermissions|TakeOwnership') { 'ChangePermissions/TakeOwnership' } else { 'Write' }
     return [pscustomobject]@{ Name = $script:LowPrivSids[$sid]; Sid = $sid; Level = $level; Rights = $rights }
@@ -1837,7 +1837,7 @@ catch {
 }
 
 $ports = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-  Where-Object { $_.LocalAddress -notmatch '::1|127\.0\.0\.1' } |
+  Where-Object { $_.LocalAddress -notmatch '^(::1|127\.[0-9.]+)$' } |
   Select-Object LocalAddress, LocalPort, OwningProcess
 if ($ports) {
   $grouped = $ports | Group-Object LocalPort | Sort-Object { [int]$_.Name }
@@ -2486,15 +2486,13 @@ foreach ($p in $procHits) {
   }
 }
 
-$seen = @{}
-$javaUnique = @()
+$seen = [ordered]@{}
 foreach ($j in $javaAll) {
   $key = Get-FirstNonEmpty $j.ExePath $j.InstallPath $j.JavaHome ('{0}.{1}.{2}' -f $j.Major, $j.Minor, $j.Patch)
-  if (-not $seen.ContainsKey($key)) {
-    $seen[$key] = $true
-    $javaUnique += $j
-  }
+  $key = (([string]$key).Trim().Trim('"') -replace '(?i)\\bin\\javaw?\.exe$', '').TrimEnd('\').ToLower()
+  if (-not $seen.Contains($key) -or ($j.ExePath -and -not $seen[$key].ExePath)) { $seen[$key] = $j }
 }
+$javaUnique = @($seen.Values)
 
 if ($javaUnique.Count -eq 0) {
   Add-Finding -Severity Info -Category 'Java' -Title 'No Java runtime detected' `
@@ -2572,7 +2570,9 @@ $ouiMap = [ordered]@{
 }
 function Get-OuiVendor([string]$Mac) {
   if (-not $Mac) { return '' }
-  $prefix = ($Mac -replace '-', '-').ToUpper().Substring(0, 8)
+  $prefix = ($Mac -replace ':', '-').ToUpper()
+  if ($prefix.Length -lt 8) { return '' }
+  $prefix = $prefix.Substring(0, 8)
   if ($ouiMap.Contains($prefix)) { return $ouiMap[$prefix] }
   return ''
 }
@@ -2739,7 +2739,7 @@ else {
 
 try {
   $sshTunnels = Get-CimInstance Win32_Process -Filter "Name='ssh.exe' OR Name='plink.exe' OR Name='putty.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match '\s-[LRD]\s|\s-D\s' }
+    Where-Object { $_.CommandLine -cmatch '[\s"]-[46AaCfGgKkMNnqsTtVvXxYy]*[LRD]' }
   foreach ($s in @($sshTunnels)) {
     $cmd = $s.CommandLine
     if ($cmd.Length -gt 120) { $cmd = $cmd.Substring(0, 120) + '...' }
@@ -2903,11 +2903,11 @@ else {
     $rver = '{0}.{1}.{2}.{3}' -f $rv.FileMajorPart, $rv.FileMinorPart, $rv.FileBuildPart, $rv.FilePrivatePart
     Add-Finding -Severity Info -Category 'IIS' -Title ("IIS URL Rewrite module installed: v{0}" -f $rver) `
       -Detail 'Rewrite is internet-reachable logic: inbound/outbound rules in web.config can leak or redirect.'
-    $fileVerNum = [double]('{0}.{1}' -f $rv.FileMajorPart, $rv.FileMinorPart)
-    $buildNum = [int]$rv.FileBuildPart
-    if ($fileVerNum -lt 2.1 -or ($fileVerNum -eq 2.1 -and $buildNum -lt 2105)) {
+
+    $fileVer = New-Object System.Version $rv.FileMajorPart, $rv.FileMinorPart, $rv.FileBuildPart
+    if ($fileVer -lt [version]'7.1.1993') {
       Add-Finding -Severity Medium -Category 'IIS' -Title ("IIS URL Rewrite v{0} is outdated" -f $rver) `
-        -Detail 'Older Rewrite 2.x builds have published security fixes (e.g. spoofing/info-disclosure class advisories).' `
+        -Detail 'rewrite.dll is older than 7.1.1993, the build in the current URL Rewrite 2.1 installer. Builds before 7.1.1909 also cache responses of rules that depend on the Host header.' `
         -Remediation 'Upgrade to the latest URL Rewrite 2.1 from Microsoft; verify against the advisory list.'
     }
   }
@@ -3074,7 +3074,7 @@ try {
         -Remediation 'Set the client AllowUnencrypted to false so outbound WinRM sessions always negotiate message encryption.'
     }
     if ($cliBasic -eq 'true' -or $cliDigest -eq 'true') {
-      Add-Finding -Severity Low -Category 'RemoteMgmt' -Title ('WinRM client allows {0} authentication' -f (@($(if ($cliBasic -eq 'true') { 'Basic' }), $(if ($cliDigest -eq 'true') { 'Digest' })) | Where-Object { $_ }) -join ' and ') `
+      Add-Finding -Severity Low -Category 'RemoteMgmt' -Title ('WinRM client allows {0} authentication' -f ((@($(if ($cliBasic -eq 'true') { 'Basic' }), $(if ($cliDigest -eq 'true') { 'Digest' })) | Where-Object { $_ }) -join ' and ')) `
         -Evidence "$cliBase\Auth" `
         -Remediation 'Disable Basic and Digest on the WinRM client (CIS 18.10.89.1.x); keep Kerberos and Negotiate.'
     }
@@ -3274,7 +3274,7 @@ $netVer = if ($releaseKey) {
   elseif ($releaseKey -ge 461808) { '4.7.2' } elseif ($releaseKey -ge 394802) { '4.6.2' } else { "4.x (release $releaseKey)" }
 } else { 'unknown' }
 Add-Finding -Severity Info -Category 'OS' -Title ".NET Framework: $netVer"
-if ($netVer -match '^4\.[0-6]' ) {
+if ($netVer -match '^4\.[0-6]' -or ($releaseKey -and $releaseKey -lt 394802)) {
   Add-Finding -Severity Medium -Category 'OS' -Title "Old .NET Framework ($netVer)" `
     -Remediation 'Upgrade to 4.8.x - older runtimes miss TLS1.2 defaults and security fixes.'
 }
@@ -3316,9 +3316,8 @@ else {
 
 foreach ($runtimeVer in @('v2.0.50727', 'v4.0.30319')) {
   foreach ($bit in @('64', '32')) {
-    $mc = "$env:windir\Microsoft.NET\Framework$($bit)\$runtimeVer\CONFIG\machine.config"
-    $mcPath = $mc -replace 'Framework64', 'Framework'
-    if ($bit -eq '64') { $mcPath = $mc }
+    $fwDir = if ($bit -eq '64') { 'Framework64' } else { 'Framework' }
+    $mcPath = "$env:windir\Microsoft.NET\$fwDir\$runtimeVer\CONFIG\machine.config"
     if (Test-Path $mcPath) {
       $c = $null
       try { $c = Get-Content $mcPath -Raw -ErrorAction SilentlyContinue } catch { }
@@ -4179,7 +4178,7 @@ if ($mapped.Count -gt 0 -or $recentUnic.Count -gt 0) {
 }
 
 try {
-  $fwRules = @(Get-NetFirewallRule -ErrorAction Stop | Where-Object { $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' -and $_.Group -eq '' } | Select-Object -First 15)
+  $fwRules = @(Get-NetFirewallRule -ErrorAction Stop | Where-Object { $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' -and $_.Action -eq 'Allow' -and -not $_.Group } | Select-Object -First 15)
   if ($fwRules.Count -gt 0) {
     Add-Finding -Severity Info -Category 'History' -Title ('{0} custom inbound allow rules (ungrouped)' -f $fwRules.Count) `
       -Detail (($fwRules | ForEach-Object { $_.DisplayName } | Select-Object -First 15) -join ' | ') `
@@ -4330,7 +4329,10 @@ try {
 
       if ($t.TaskPath -notlike '\Microsoft*') {
         $exe = ($a.Execute -replace '"', '')
-        if ($exe -match '(?i)^[A-Z]:\\(ProgramData|Users\\[^\\]+\\AppData|Temp|Public)') {
+
+        $exeFull = [System.Environment]::ExpandEnvironmentVariables($exe)
+        if ($exeFull -match '(?i)^[A-Z]:\\(ProgramData|Users\\[^\\]+\\AppData|Temp|Public)' -or
+            $exe -match '(?i)^\s*%(LOCALAPPDATA|APPDATA|TEMP|TMP|PUBLIC|ProgramData|ALLUSERSPROFILE)%') {
           Add-Finding -Severity High -Category 'Masquerading' -Title ("Task binary in user-writable path: {0}" -f $t.TaskName) `
             -Detail ("Path: {0} - an executable in a user-writable directory can be swapped without touching the task definition." -f $exe) `
             -Evidence $exe `
@@ -4420,7 +4422,7 @@ $extraRunKeys = @(
   @{ Path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\ShellServiceObjectDelayLoad'; Note = 'Shell service objects load into explorer.exe at logon' }
 )
 
-$shellObjDefaults = @('webcheck')
+$shellObjDefaults = @{ webcheck = @('{E6FB5E20-DE35-11CF-9C87-00AA005127ED}', '{08165EA0-E946-11CF-9C87-00AA005127ED}') }
 foreach ($k in $extraRunKeys) {
   if (-not (Test-Path $k.Path)) { continue }
   $props = Get-ItemProperty $k.Path -ErrorAction SilentlyContinue
@@ -4429,7 +4431,8 @@ foreach ($k in $extraRunKeys) {
   foreach ($v in $props.PSObject.Properties) {
     if (($v.Name -in 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider') -or -not $v.Value) { continue }
     if ($k.Path -match 'RunOnceEx' -and $v.Name -in 'Flags', 'Title') { continue }
-    if ($k.Path -match 'ShellServiceObjectDelayLoad' -and $shellObjDefaults -contains $v.Name.ToLower()) {
+    if ($k.Path -match 'ShellServiceObjectDelayLoad' -and $shellObjDefaults.ContainsKey($v.Name) -and
+        $shellObjDefaults[$v.Name] -contains ([string]$v.Value).Trim()) {
       Add-Finding -Severity Info -Category 'Persistence' -Title ('ShellServiceObjectDelayLoad at expected default ({0})' -f $v.Name)
       continue
     }
@@ -5717,7 +5720,7 @@ try {
     @{ Dll = 'TSVIPSrv.dll';       Svc = 'SessionEnv'; Desc = 'Remote Desktop Configuration' }
   )
   $machPathRaw = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name Path -ErrorAction Stop).Path
-  $pathDirs = @($machPathRaw -split ';' | Where-Object { $_ -and $_.Trim() } | ForEach-Object { [System.Environment]::ExpandEnvironmentVariables($_.Trim().Trim('"')).TrimEnd('\') } | Select-Object -Unique)
+  $pathDirs = @($machPathRaw -split ';' | Where-Object { $_ -and $_.Trim() } | ForEach-Object { [System.Environment]::ExpandEnvironmentVariables($_.Trim().Trim('"')).TrimEnd('\') } | Sort-Object -Unique)  
   $sys32 = (Join-Path $env:SystemRoot 'System32').ToLower()
   $wPathDirs = @()
   foreach ($d in $pathDirs) {
@@ -5731,11 +5734,11 @@ try {
   foreach ($ph in $phantoms) {
     $svc = $script:PeasServices | Where-Object { $_.Name -eq $ph.Svc } | Select-Object -First 1
     $locs = @()
-    foreach ($d in (@($pathDirs) + @((Join-Path $env:SystemRoot 'System32'), (Join-Path $env:SystemRoot 'SysWOW64'), $env:SystemRoot) | Select-Object -Unique)) {
+    foreach ($d in (@($pathDirs) + @((Join-Path $env:SystemRoot 'System32'), (Join-Path $env:SystemRoot 'SysWOW64'), $env:SystemRoot) | Sort-Object -Unique)) {
       $f = Join-Path $d $ph.Dll
       if (Test-Path -LiteralPath $f -PathType Leaf) { $locs += $f }
     }
-    foreach ($f in ($locs | Select-Object -Unique)) {
+    foreach ($f in ($locs | Sort-Object -Unique)) {
       $sigStatus = 'unknown'; $signer = ''
       try { $sig = Get-AuthenticodeSignature -LiteralPath $f -ErrorAction Stop; $sigStatus = "$($sig.Status)"; if ($sig.SignerCertificate) { $signer = $sig.SignerCertificate.Subject } } catch { }
       $msOk = ($sigStatus -eq 'Valid' -and $signer -match 'Microsoft')
@@ -6031,7 +6034,13 @@ try {
       elseif ("$($app.Version)" -match '^(\d+\.\d+(\.\d+)?)') { $vs = $Matches[1] }
       if (-not $vs) { continue }
       $have = $null; try { $have = [version]$vs } catch { continue }
-      if ($have -lt [version]$w.Fixed) {
+      $fixedVer = [version]$w.Fixed
+      if ($have.Build -lt 0 -and $have.Major -eq $fixedVer.Major -and $have.Minor -eq $fixedVer.Minor) {
+        Add-Finding -Severity Info -Category 'PrivEsc' -Title ('{0} {1}: patch level not reported, compare with {2} by hand' -f $w.Label, $vs, $w.Fixed) `
+          -Detail ('{0} (reported version {1}). {2}. Fixed in {3}.' -f $app.Software, $app.Version, $w.Ref, $w.Fixed)
+        continue
+      }
+      if ($have -lt $fixedVer) {
         $watchHits++
         Add-Finding -Severity Medium -Category 'PrivEsc' -Title ('{0} {1} predates the fix for a known local privilege escalation' -f $w.Label, $vs) `
           -Detail ('{0} (reported version {1}). {2}. Fixed in {3}.' -f $app.Software, $app.Version, $w.Ref, $w.Fixed) `
@@ -6364,7 +6373,8 @@ foreach ($g in $grouped) {
 }
 Write-Host ''
 Write-Host 'Top items by severity:' -ForegroundColor Cyan
-$top = $script:Findings | Where-Object { $_.Severity -in 'Critical', 'High' } | Select-Object -First 10
+$top = foreach ($sev in 'Critical', 'High') { $script:Findings | Where-Object { $_.Severity -eq $sev } }
+$top = $top | Select-Object -First 10
 if ($top) {
   foreach ($f in $top) { Write-Host ('  [{0}] {1}: {2}' -f $f.Severity, $f.Category, $f.Title) -ForegroundColor Red }
 }
